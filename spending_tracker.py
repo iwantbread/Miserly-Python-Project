@@ -36,5 +36,11 @@ def basket_total(basket):
         print(purchase.calculate_total())
     return amount
 
+def weekly_total(shopping_basket, start_date, end_date):
+    weekly_purchases = []
+    for purchase in shopping_basket:
+        if start_date <= purchase.date <= end_date:
+            weekly_purchases.append(purchase)
+
 print(basket_total(shopping_basket))
-print(bread.date)
+print(milk.date)
