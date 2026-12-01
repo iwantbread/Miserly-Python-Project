@@ -73,9 +73,15 @@ def log_in():
 def add_spending(user_id):
     print("\n--- Add spending ---")
     item = input("What did you buy? ")
+    quantity = input("Quantity (default 1): ").strip()
+    if not quantity:
+        quantity = 1
     amount = input("Amount (e.g. 12.50): ")
     purchased_on = input("Date YYYY-MM-DD (Enter for today): ")
-    status, body = handle(db.add_purchase, user_id, item, amount, purchased_on)
+    purchase_location = input("Purchase location (optional): ").strip()
+    if not purchase_location:
+        purchase_location = None
+    status, body = handle(db.add_purchase, user_id, item, amount, quantity, purchased_on, purchase_location)
     print("Spending added." if status == 200 else f"Could not add spending: {body}")
 
 
