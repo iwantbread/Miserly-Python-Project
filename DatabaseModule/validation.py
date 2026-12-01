@@ -68,3 +68,20 @@ def validate_date(raw) -> str:
         return date.fromisoformat(str(raw).strip()).isoformat()
     except ValueError:
         raise ValidationError("date must look like 2026-11-25")
+    
+def validate_quantity(raw) -> int:
+    """Validate that the quantity is a positive integer."""
+    try:
+        quantity = int(str(raw).strip())
+    except ValueError:
+        raise ValidationError("quantity must be a whole number")
+    if quantity <= 0:
+        raise ValidationError("quantity must be greater than 0")
+    return quantity
+
+def validate_purchase_location(raw) -> str:
+    """Validate that the purchase location is a non-empty string."""
+    location = str(raw).strip()
+    if not location or len(location) > 100:
+        raise ValidationError("purchase location must be between 1 and 100 characters")
+    return location
