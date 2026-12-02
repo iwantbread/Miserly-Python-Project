@@ -4,11 +4,12 @@ from contextlib import closing
 from pathlib import Path
 import sys
 
-from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
+from PySide6.QtCore import QStandardPaths, QSysInfo
+from PySide6.QtGui import QIcon
+from PySide6.QtWidgets import QApplication, QFrame, QMainWindow, QScrollArea, QScroller, QStackedWidget
 
-# Resolve project root whether main_gui.py sits inside Miserly-Python-Project or its parent folder
-HERE = Path(__file__).resolve().parent
-PROJECT_ROOT = HERE if (HERE / "DatabaseModule").exists() else HERE / "Miserly-Python-Project"
+PROJECT_ROOT = Path(__file__).resolve().parent
+IS_MOBILE = sys.platform in ("android", "ios") or QSysInfo.productType() in ("android", "ios")
 
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
@@ -22,87 +23,109 @@ from ui import (
 )
 
 DB_PATH = str(PROJECT_ROOT / "SpendingApp.db")
+ICON_PATH = PROJECT_ROOT / "ui" / "assets" / "miserly.png"
+
+
+def app_database_path():
+    if not getattr(sys, "frozen", False) and not IS_MOBILE:
+        return DB_PATH
+    folder = Path(QStandardPaths.writableLocation(QStandardPaths.AppLocalDataLocation))
+    folder.mkdir(parents=True, exist_ok=True)
+    return str(folder / "SpendingApp.db")
 
 
 class MiserlyApp(QMainWindow):
     """Top-level window coordinating Landing, Auth, and Workspace screens."""
 
-    def __init__(self, db_path: str = DB_PATH):
+    def __init__(self, db_path: str = DB_PATH, compact=IS_MOBILE):
         super().__init__()
-        self.db_path = db_path
 
         self.setWindowTitle("Miserly — Spending & User Tracker")
-        self.resize(1100, 740)
+        if not compact:
+            self.resize(1100, 740)
         self.setStyleSheet(APP_STYLESHEET)
 
-        with closing(db.get_connection(self.db_path)) as conn:
+        with closing(db.get_connection(db_path)) as conn:
             db.create_tables(conn)
 
         self.stack = QStackedWidget()
         self.setCentralWidget(self.stack)
 
         self.landing_page = LandingPage(
-            on_register_click=lambda: self.show_screen("auth"),
-            on_login_click=lambda: self.show_screen("auth"),
-            on_workspace_click=lambda: self.show_screen("workspace"),
+            on_register_click=lambda: self._show_auth(self.auth_page.reg_fore),
+            on_login_click=lambda: self._show_auth(self.auth_page.login_name),
+            compact=compact,
         )
         self.auth_page = AuthAndOnboardingPage(
             on_back_landing=lambda: self.show_screen("landing"),
             on_user_ready=self._on_user_authenticated,
-            db_path=self.db_path,
+            db_path=db_path,
+            compact=compact,
         )
         self.workspace_page = WorkspacePage(
-            db_path=self.db_path,
-            on_navigate=self.show_screen,
-            on_data_changed=self.refresh_all,
+            db_path=db_path,
+            compact=compact,
+            on_logout=self._logout,
         )
 
-        self.stack.addWidget(self.landing_page)
-        self.stack.addWidget(self.auth_page)
-        self.stack.addWidget(self.workspace_page)
+        self.screens = {}
+        for name, page in (("landing", self.landing_page), ("auth", self.auth_page),
+                           ("workspace", self.workspace_page)):
+            if compact:
+                scroll = QScrollArea()
+                scroll.setFrameShape(QFrame.NoFrame)
+                scroll.setWidgetResizable(True)
+                scroll.setWidget(page)
+                QScroller.grabGesture(scroll.viewport(), QScroller.TouchGesture)
+                page = scroll
+            self.screens[name] = page
+            self.stack.addWidget(page)
 
-        self.refresh_all()
-        self.stack.setCurrentWidget(self.landing_page)
+        self.show_screen("landing")
 
     def show_screen(self, name: str):
-        """Navigate between 'landing', 'auth', and 'workspace' screens."""
-        self.refresh_all()
         if name == "landing":
-            self.stack.setCurrentWidget(self.landing_page)
-        elif name == "auth":
-            self.stack.setCurrentWidget(self.auth_page)
-        elif name == "workspace":
-            self.stack.setCurrentWidget(self.workspace_page)
+            self.auth_page.clear_login()
+        if name in ("landing", "auth"):
+            self.stack.setCurrentWidget(self.screens[name])
+
+    def _show_auth(self, field):
+        self.show_screen("auth")
+        screen = self.screens["auth"]
+        if isinstance(screen, QScrollArea):
+            screen.ensureWidgetVisible(field)
+        field.setFocus()
 
     def _on_user_authenticated(self, user_id: int):
-        """Activate selected/registered user and switch to the workspace."""
         self.workspace_page.current_user_id = user_id
-        self.refresh_all()
-        self.stack.setCurrentWidget(self.workspace_page)
-
-    def refresh_all(self):
-        """Synchronize data across workspace, auth dropdown, and landing stats."""
         self.workspace_page.refresh_workspace()
-        self.auth_page.refresh_users(self.workspace_page.current_user_id)
+        self.stack.setCurrentWidget(self.screens["workspace"])
 
-        with closing(db.get_connection(self.db_path)) as conn:
-            all_users = db.fetch_all_users(conn)
-            total_purchases = 0
-            total_cents = 0
-            for u in all_users:
-                u_purchases = db.fetch_purchases(conn, u["id"])
-                total_purchases += len(u_purchases)
-                total_cents += sum(int(p["amount_cents"]) for p in u_purchases)
+    def _logout(self):
+        self.workspace_page.clear_session()
+        self.show_screen("landing")
 
-        self.landing_page.update_summary(
-            user_count=len(all_users),
-            purchase_count=total_purchases,
-            total_cents=total_cents,
-        )
+
+def main():
+    if sys.argv[1:] == ["--install-shortcut"]:
+        from desktop_shortcut import install_shortcut
+
+        bundled = getattr(sys, "frozen", False)
+        executable = Path(sys.executable)
+        if sys.platform == "win32" and not bundled:
+            executable = executable.with_name("pythonw.exe")
+        script = None if bundled else Path(__file__).resolve()
+        print(install_shortcut(executable, script, ICON_PATH))
+        return 0
+
+    app = QApplication(sys.argv)
+    app.setApplicationName("Miserly")
+    app.setDesktopFileName("miserly")
+    app.setWindowIcon(QIcon(str(ICON_PATH)))
+    window = MiserlyApp(app_database_path())
+    window.show()
+    return app.exec()
 
 
 if __name__ == "__main__":
-    app = QApplication(sys.argv)
-    window = MiserlyApp()
-    window.show()
-    sys.exit(app.exec())
+    sys.exit(main())

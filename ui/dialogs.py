@@ -17,11 +17,15 @@ class EditPurchaseDialog(QDialog):
     def __init__(self, purchase: dict, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit Purchase #{purchase['id']}")
-        self.setMinimumWidth(400)
+        self.setMinimumWidth(300)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
+
+        title = QLabel(self.windowTitle())
+        title.setObjectName("pageHeading")
+        layout.addWidget(title)
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -38,10 +42,6 @@ class EditPurchaseDialog(QDialog):
         form.addRow("Quantity:", self.quantity_input)
         form.addRow("Date (YYYY-MM-DD):", self.date_input)
         layout.addLayout(form)
-
-        note = QLabel("Note: purchase_location is not updated by current update_purchase().")
-        note.setObjectName("mutedText")
-        layout.addWidget(note)
 
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         buttons.button(QDialogButtonBox.Save).setObjectName("primaryBtn")
@@ -66,11 +66,15 @@ class EditUserDialog(QDialog):
     def __init__(self, user: dict, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Edit User #{user['id']}")
-        self.setMinimumWidth(400)
+        self.setMinimumWidth(300)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(20, 20, 20, 20)
         layout.setSpacing(12)
+
+        title = QLabel(self.windowTitle())
+        title.setObjectName("pageHeading")
+        layout.addWidget(title)
 
         form = QFormLayout()
         form.setSpacing(10)
@@ -80,8 +84,8 @@ class EditUserDialog(QDialog):
         self.age_input = QLineEdit(str(user["age"]))
         self.email_input = QLineEdit(str(user["email"]))
 
-        form.addRow("First Name (foreName):", self.fore_input)
-        form.addRow("Surname (surName):", self.sur_input)
+        form.addRow("First name:", self.fore_input)
+        form.addRow("Surname:", self.sur_input)
         form.addRow("Age:", self.age_input)
         form.addRow("Email:", self.email_input)
         layout.addLayout(form)

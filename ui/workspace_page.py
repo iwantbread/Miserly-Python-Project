@@ -3,7 +3,6 @@
 from contextlib import closing
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QBrush, QColor, QFont
 from PySide6.QtWidgets import (
     QComboBox,
     QDialog,
@@ -15,6 +14,7 @@ from PySide6.QtWidgets import (
     QLineEdit,
     QMessageBox,
     QProgressBar,
+    QScroller,
     QPushButton,
     QSpinBox,
     QTabWidget,
@@ -34,84 +34,96 @@ from .styles import format_euros
 class WorkspacePage(QWidget):
     """Main operational workspace with 4 functional tabs."""
 
-    def __init__(self, db_path: str, on_navigate, on_data_changed, parent=None):
+    def __init__(self, db_path: str, on_logout, parent=None, *, compact=False):
         super().__init__(parent)
         self.db_path = db_path
-        self.on_navigate = on_navigate
-        self.on_data_changed = on_data_changed
+        self.on_logout = on_logout
         self.current_user_id: int | None = None
+        self.compact = compact
         self._build_ui()
 
     def _build_ui(self):
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(18, 16, 18, 16)
+        margin = 8 if self.compact else 26
+        layout.setContentsMargins(margin, 12, margin, 18)
         layout.setSpacing(14)
 
         # Navigation header
         top_bar = QHBoxLayout()
-        btn_home = QPushButton("Welcome")
-        btn_home.setObjectName("ghostBtn")
-        btn_home.clicked.connect(lambda: self.on_navigate("landing"))
-
-        btn_auth = QPushButton("Register / Switch Account")
-        btn_auth.setObjectName("ghostBtn")
-        btn_auth.clicked.connect(lambda: self.on_navigate("auth"))
+        if self.compact:
+            top_bar.setSpacing(8)
+        btn_logout = QPushButton("Log out")
+        btn_logout.setObjectName("ghostBtn")
+        btn_logout.clicked.connect(self._confirm_logout)
 
         brand = QLabel("Miserly")
-        brand.setFont(QFont("Segoe UI", 18, QFont.Bold))
+        brand.setObjectName("brand")
 
-        top_bar.addWidget(btn_home)
-        top_bar.addWidget(btn_auth)
-        top_bar.addSpacing(10)
         top_bar.addWidget(brand)
         top_bar.addStretch()
 
-        top_bar.addWidget(QLabel("Active User:"))
-        self.user_combo = QComboBox()
-        self.user_combo.setMinimumWidth(270)
-        self.user_combo.currentIndexChanged.connect(self._on_user_changed)
-        top_bar.addWidget(self.user_combo)
+        self.active_user_label = QLabel()
+        self.active_user_label.setObjectName("accountLabel")
+        if not self.compact:
+            top_bar.addWidget(self.active_user_label)
 
         btn_reload = QPushButton("Refresh")
         btn_reload.setObjectName("secondaryBtn")
-        btn_reload.clicked.connect(self.on_data_changed)
+        btn_reload.clicked.connect(self.refresh_workspace)
         top_bar.addWidget(btn_reload)
+        top_bar.addWidget(btn_logout)
 
         layout.addLayout(top_bar)
+        if self.compact:
+            self.active_user_label.setWordWrap(True)
+            layout.addWidget(self.active_user_label)
 
         # Tabs
         self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        if self.compact:
+            self.tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 9px 10px; }")
         self.tab_expenses = QWidget()
         self.tab_monthly = QWidget()
         self.tab_users = QWidget()
         self.tab_profile = QWidget()
 
         self.tabs.addTab(self.tab_expenses, "Expenses")
-        self.tabs.addTab(self.tab_monthly, "Monthly Totals")
+        self.tabs.addTab(self.tab_monthly, "Monthly" if self.compact else "Monthly Totals")
         self.tabs.addTab(self.tab_users, "Users")
-        self.tabs.addTab(self.tab_profile, "My Profile")
+        self.tabs.addTab(self.tab_profile, "Profile" if self.compact else "My Profile")
 
         self._build_expenses_tab()
         self._build_monthly_tab()
         self._build_users_tab()
         self._build_profile_tab()
 
+        if self.compact:
+            for table in (self.purchases_table, self.monthly_table, self.users_table):
+                table.setMinimumHeight(190)
+                QScroller.grabGesture(table.viewport(), QScroller.TouchGesture)
         layout.addWidget(self.tabs)
 
     def _build_expenses_tab(self):
         layout = QVBoxLayout(self.tab_expenses)
-        layout.setContentsMargins(16, 16, 16, 16)
+        margin = 10 if self.compact else 16
+        layout.setContentsMargins(margin, 16, margin, 16)
         layout.setSpacing(14)
 
         # KPI cards
-        kpi_row = QHBoxLayout()
+        kpi_row = QGridLayout()
         kpi_row.setSpacing(12)
         self.kpi_total_val, card_total = self._make_kpi_card("Total Spent", accent=True)
-        self.kpi_count_val, card_count = self._make_kpi_card("Purchases Count")
-        self.kpi_avg_val, card_avg = self._make_kpi_card("Average Entry")
-        kpi_row.addWidget(card_total)
-        kpi_row.addWidget(card_count)
-        kpi_row.addWidget(card_avg)
+        self.kpi_count_val, card_count = self._make_kpi_card("Purchases")
+        self.kpi_avg_val, card_avg = self._make_kpi_card("Average Purchase")
+        if self.compact:
+            kpi_row.addWidget(card_total, 0, 0, 1, 2)
+            kpi_row.addWidget(card_count, 1, 0)
+            kpi_row.addWidget(card_avg, 1, 1)
+        else:
+            kpi_row.addWidget(card_total, 0, 0)
+            kpi_row.addWidget(card_count, 0, 1)
+            kpi_row.addWidget(card_avg, 0, 2)
         layout.addLayout(kpi_row)
 
         # Add purchase card
@@ -137,18 +149,23 @@ class WorkspacePage(QWidget):
         btn_add.setObjectName("primaryBtn")
         btn_add.clicked.connect(self._handle_add_purchase)
 
-        form_grid.addWidget(QLabel("Item:"), 0, 0)
-        form_grid.addWidget(self.p_item, 0, 1)
-        form_grid.addWidget(QLabel("Amount (€):"), 0, 2)
-        form_grid.addWidget(self.p_amount, 0, 3)
-        form_grid.addWidget(QLabel("Qty:"), 0, 4)
-        form_grid.addWidget(self.p_qty, 0, 5)
-
-        form_grid.addWidget(QLabel("Date:"), 1, 0)
-        form_grid.addWidget(self.p_date, 1, 1)
-        form_grid.addWidget(QLabel("Location:"), 1, 2)
-        form_grid.addWidget(self.p_loc, 1, 3)
-        form_grid.addWidget(btn_add, 1, 4, 1, 2)
+        form_title = QLabel("New purchase")
+        form_title.setObjectName("cardHeading")
+        fields = (("Item", self.p_item), ("Amount (€)", self.p_amount),
+                  ("Qty", self.p_qty), ("Date", self.p_date), ("Location", self.p_loc))
+        if self.compact:
+            form_grid.addWidget(form_title, 0, 0, 1, 2)
+            for row, (label, field) in enumerate(fields, start=1):
+                form_grid.addWidget(QLabel(label), row, 0)
+                form_grid.addWidget(field, row, 1)
+            form_grid.addWidget(btn_add, 6, 0, 1, 2)
+        else:
+            form_grid.addWidget(form_title, 0, 0, 1, 6)
+            for index, (label, field) in enumerate(fields):
+                row, column = divmod(index, 3)
+                form_grid.addWidget(QLabel(label), row + 1, column * 2)
+                form_grid.addWidget(field, row + 1, column * 2 + 1)
+            form_grid.addWidget(btn_add, 2, 4, 1, 2)
 
         layout.addWidget(form_card)
 
@@ -158,20 +175,26 @@ class WorkspacePage(QWidget):
             ["ID", "Date", "Item", "Location", "Qty", "Amount"]
         )
         self.purchases_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        if self.compact:
+            self.purchases_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Interactive)
+            self.purchases_table.setColumnWidth(2, 150)
         self.purchases_table.verticalHeader().setVisible(False)
         self.purchases_table.setAlternatingRowColors(True)
         self.purchases_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.purchases_table.setSelectionMode(QTableWidget.SingleSelection)
         self.purchases_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        layout.addWidget(self.purchases_table)
+        self.purchases_table.setShowGrid(False)
+        self.purchases_empty = self._empty_state("No purchases yet. Add one above to get started.")
+        layout.addWidget(self.purchases_table, 1)
+        layout.addWidget(self.purchases_empty, 1)
 
         # Table row actions
         actions = QHBoxLayout()
-        btn_edit = QPushButton("Edit Selected")
+        btn_edit = QPushButton("Edit" if self.compact else "Edit Selected")
         btn_edit.setObjectName("secondaryBtn")
         btn_edit.clicked.connect(self._handle_edit_purchase)
 
-        btn_del = QPushButton("Delete Selected")
+        btn_del = QPushButton("Delete" if self.compact else "Delete Selected")
         btn_del.setObjectName("dangerBtn")
         btn_del.clicked.connect(self._handle_delete_purchase)
 
@@ -182,27 +205,47 @@ class WorkspacePage(QWidget):
 
     def _build_monthly_tab(self):
         layout = QVBoxLayout(self.tab_monthly)
-        layout.setContentsMargins(16, 16, 16, 16)
+        margin = 10 if self.compact else 16
+        layout.setContentsMargins(margin, 16, margin, 16)
         layout.setSpacing(12)
 
-        info = QLabel("Monthly spending totals calculated by monthly_totals() for the active user.")
-        info.setObjectName("mutedText")
-        layout.addWidget(info)
+        summary = QHBoxLayout()
+        self.month_count, month_count_card = self._make_kpi_card("Tracked Months" if self.compact else "Months with Purchases")
+        self.peak_month, peak_month_card = self._make_kpi_card("Peak Month" if self.compact else "Highest Monthly Total", accent=True)
+        summary.addWidget(month_count_card)
+        summary.addWidget(peak_month_card)
+        layout.addLayout(summary)
 
         self.monthly_table = QTableWidget(0, 3)
         self.monthly_table.setHorizontalHeaderLabels(["Month", "Total Spent", "Share of Peak Month"])
         self.monthly_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
+        if self.compact:
+            self.monthly_table.setColumnWidth(0, 66)
+            self.monthly_table.setColumnWidth(1, 82)
+            self.monthly_table.horizontalHeaderItem(2).setText("Share of Peak")
         self.monthly_table.verticalHeader().setVisible(False)
         self.monthly_table.setAlternatingRowColors(True)
         self.monthly_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        layout.addWidget(self.monthly_table)
+        self.monthly_table.setShowGrid(False)
+        self.monthly_empty = self._empty_state("Monthly totals will appear after you add a purchase.")
+        layout.addWidget(self.monthly_table, 1)
+        layout.addWidget(self.monthly_empty, 1)
 
     def _build_users_tab(self):
         layout = QVBoxLayout(self.tab_users)
-        layout.setContentsMargins(16, 16, 16, 16)
+        margin = 10 if self.compact else 16
+        layout.setContentsMargins(margin, 16, margin, 16)
         layout.setSpacing(12)
 
-        reg_layout = QHBoxLayout()
+        self.user_registration = QFrame()
+        self.user_registration.setObjectName("surfaceCard")
+        registration = QVBoxLayout(self.user_registration)
+        registration.setContentsMargins(14, 12, 14, 12)
+        title = QLabel("Add a user")
+        title.setObjectName("cardHeading")
+        registration.addWidget(title)
+        reg_layout = QGridLayout()
+        registration.addLayout(reg_layout)
         self.u_fore = QLineEdit()
         self.u_fore.setPlaceholderText("First name")
         self.u_sur = QLineEdit()
@@ -213,18 +256,31 @@ class WorkspacePage(QWidget):
         self.u_email = QLineEdit()
         self.u_email.setPlaceholderText("name@example.com")
 
+        self.u_password = QLineEdit()
+        self.u_password.setPlaceholderText("Password")
+        self.u_password.setEchoMode(QLineEdit.Password)
+        self.u_role = QComboBox()
+        self.u_role.addItem("Ordinary user", False)
+        self.u_role.addItem("Admin", True)
+
         btn_reg = QPushButton("+ Register User")
         btn_reg.setObjectName("primaryBtn")
         btn_reg.clicked.connect(self._handle_register_user)
 
-        reg_layout.addWidget(self.u_fore)
-        reg_layout.addWidget(self.u_sur)
-        reg_layout.addWidget(self.u_age)
-        reg_layout.addWidget(self.u_email)
-        reg_layout.addWidget(btn_reg)
-        layout.addLayout(reg_layout)
+        fields = (self.u_fore, self.u_sur, self.u_age, self.u_email, self.u_password, self.u_role)
+        columns = 2 if self.compact else 7
+        for index, field in enumerate(fields):
+            row, column = divmod(index, columns)
+            reg_layout.addWidget(field, row, column)
+        if self.compact:
+            reg_layout.addWidget(btn_reg, 3, 0, 1, 2)
+        else:
+            reg_layout.addWidget(btn_reg, 0, 6)
+        layout.addWidget(self.user_registration)
 
-        search_layout = QHBoxLayout()
+        self.user_search = QWidget()
+        search_layout = QHBoxLayout(self.user_search)
+        search_layout.setContentsMargins(0, 0, 0, 0)
         self.u_search = QLineEdit()
         self.u_search.setPlaceholderText("Search by email or surname (blank = show all users)")
         btn_search = QPushButton("Search")
@@ -232,19 +288,28 @@ class WorkspacePage(QWidget):
         btn_search.clicked.connect(self.refresh_users_table)
         search_layout.addWidget(self.u_search)
         search_layout.addWidget(btn_search)
-        layout.addLayout(search_layout)
+        layout.addWidget(self.user_search)
 
-        self.users_table = QTableWidget(0, 5)
-        self.users_table.setHorizontalHeaderLabels(["ID", "First Name", "Surname", "Age", "Email"])
+        self.users_table = QTableWidget(0, 6)
+        self.users_table.setHorizontalHeaderLabels(["ID", "First Name", "Surname", "Age", "Email", "Role"])
         self.users_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Stretch)
+        self.users_table.horizontalHeader().setSectionResizeMode(5, QHeaderView.ResizeToContents)
+        if self.compact:
+            self.users_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.Interactive)
+            self.users_table.setColumnWidth(4, 210)
         self.users_table.verticalHeader().setVisible(False)
         self.users_table.setAlternatingRowColors(True)
         self.users_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.users_table.setSelectionMode(QTableWidget.SingleSelection)
         self.users_table.setEditTriggers(QTableWidget.NoEditTriggers)
-        layout.addWidget(self.users_table)
+        self.users_table.setShowGrid(False)
+        self.users_empty = self._empty_state("No matching users.")
+        layout.addWidget(self.users_table, 1)
+        layout.addWidget(self.users_empty, 1)
 
-        u_actions = QHBoxLayout()
+        self.user_actions = QWidget()
+        u_actions = QHBoxLayout(self.user_actions)
+        u_actions.setContentsMargins(0, 0, 0, 0)
         btn_u_edit = QPushButton("Edit User")
         btn_u_edit.setObjectName("secondaryBtn")
         btn_u_edit.clicked.connect(self._handle_edit_user)
@@ -256,51 +321,84 @@ class WorkspacePage(QWidget):
         u_actions.addStretch()
         u_actions.addWidget(btn_u_edit)
         u_actions.addWidget(btn_u_del)
-        layout.addLayout(u_actions)
+        layout.addWidget(self.user_actions)
 
     def _build_profile_tab(self):
         layout = QVBoxLayout(self.tab_profile)
-        layout.setContentsMargins(20, 20, 20, 20)
+        margin = 10 if self.compact else 20
+        layout.setContentsMargins(margin, 20, margin, 20)
         layout.setSpacing(16)
 
-        card = QFrame()
-        card.setObjectName("surfaceCard")
-        card_lay = QVBoxLayout(card)
-        card_lay.setContentsMargins(24, 22, 24, 22)
-        card_lay.setSpacing(12)
+        identity = QFrame()
+        identity.setObjectName("identityCard")
+        identity_layout = QHBoxLayout(identity)
+        identity_layout.setContentsMargins(24, 21, 24, 21)
+        identity_layout.setSpacing(16)
 
-        lbl_title = QLabel("Active User Profile")
-        lbl_title.setObjectName("cardHeading")
+        self.profile_initials = QLabel()
+        self.profile_initials.setObjectName("avatar")
+        self.profile_initials.setFixedSize(60, 60)
+        self.profile_initials.setAlignment(Qt.AlignCenter)
+        identity_layout.addWidget(self.profile_initials)
 
-        self.profile_info = QLabel("No user selected.")
-        self.profile_info.setStyleSheet("color: #1e293b; font-size: 14px;")
+        name_and_role = QVBoxLayout()
+        name_and_role.setSpacing(4)
+        self.profile_name = QLabel()
+        self.profile_name.setObjectName("profileName")
+        self.profile_name.setWordWrap(True)
+        self.profile_role = QLabel()
+        self.profile_role.setObjectName("profileRole")
+        name_and_role.addWidget(self.profile_name)
+        name_and_role.addWidget(self.profile_role)
+        identity_layout.addLayout(name_and_role, 1)
+        layout.addWidget(identity)
 
-        btn_row = QHBoxLayout()
-        btn_edit_me = QPushButton("Edit Active Profile")
-        btn_edit_me.setObjectName("primaryBtn")
-        btn_edit_me.clicked.connect(self._handle_edit_active_user)
+        details = QFrame()
+        details.setObjectName("surfaceCard")
+        details_layout = QVBoxLayout(details)
+        details_layout.setContentsMargins(24, 20, 24, 20)
+        details_layout.setSpacing(14)
 
-        btn_open_auth = QPushButton("Open Registration / Switch Screen")
-        btn_open_auth.setObjectName("secondaryBtn")
-        btn_open_auth.clicked.connect(lambda: self.on_navigate("auth"))
+        title = QLabel("Account details")
+        title.setObjectName("cardHeading")
+        details_layout.addWidget(title)
+        fields = QGridLayout()
+        fields.setVerticalSpacing(12)
+        fields.setHorizontalSpacing(28)
+        self.profile_fields = {}
+        for row, (key, title) in enumerate((("email", "Email"), ("age", "Age"), ("id", "User ID"))):
+            label = QLabel(title)
+            label.setObjectName("mutedText")
+            value = QLabel()
+            value.setTextFormat(Qt.PlainText)
+            value.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            value.setWordWrap(True)
+            fields.addWidget(label, row, 0)
+            fields.addWidget(value, row, 1)
+            self.profile_fields[key] = value
+        fields.setColumnStretch(1, 1)
+        details_layout.addLayout(fields)
 
-        btn_row.addWidget(btn_edit_me)
-        btn_row.addWidget(btn_open_auth)
-        btn_row.addStretch()
-
-        card_lay.addWidget(lbl_title)
-        card_lay.addWidget(self.profile_info)
-        card_lay.addSpacing(8)
-        card_lay.addLayout(btn_row)
-
-        layout.addWidget(card)
+        edit = QPushButton("Edit Profile")
+        edit.setObjectName("primaryBtn")
+        edit.clicked.connect(self._handle_edit_active_user)
+        details_layout.addWidget(edit, alignment=Qt.AlignLeft)
+        layout.addWidget(details)
         layout.addStretch()
+
+    def _empty_state(self, text):
+        label = QLabel(text)
+        label.setObjectName("emptyState")
+        label.setAlignment(Qt.AlignCenter)
+        label.setWordWrap(True)
+        return label
 
     def _make_kpi_card(self, label_text: str, accent: bool = False) -> tuple[QLabel, QFrame]:
         card = QFrame()
         card.setObjectName("kpiAccentCard" if accent else "kpiCard")
         lay = QVBoxLayout(card)
-        lay.setContentsMargins(16, 14, 16, 14)
+        margin = 10 if self.compact else 16
+        lay.setContentsMargins(margin, 14, margin, 14)
         lay.setSpacing(4)
 
         lbl = QLabel(label_text)
@@ -308,15 +406,16 @@ class WorkspacePage(QWidget):
 
         val = QLabel("—")
         val.setObjectName("kpiAccentValue" if accent else "kpiValue")
+        if self.compact:
+            lbl.setWordWrap(True)
+            val.setStyleSheet("font-size: 22px;")
 
         lay.addWidget(lbl)
         lay.addWidget(val)
         return val, card
 
     def _make_table_item(self, text: str, align_right: bool = False, bold: bool = False) -> QTableWidgetItem:
-        """Create a table cell with explicit dark text brush so OS themes never hide text."""
         item = QTableWidgetItem(text)
-        item.setForeground(QBrush(QColor("#0f172a")))
         if bold:
             font = item.font()
             font.setBold(True)
@@ -327,54 +426,58 @@ class WorkspacePage(QWidget):
             item.setTextAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         return item
 
+    def _confirm_logout(self):
+        dialog = QMessageBox(self)
+        dialog.setWindowTitle("Log out")
+        dialog.setText("Are you sure you want to log out?")
+        logout = dialog.addButton("Log out", QMessageBox.AcceptRole)
+        logout.setObjectName("ghostBtn")
+        cancel = dialog.addButton("Cancel", QMessageBox.RejectRole)
+        cancel.setObjectName("dangerBtn")
+        dialog.setDefaultButton(cancel)
+        dialog.exec()
+        if dialog.clickedButton() is logout:
+            self.on_logout()
+
+    def clear_session(self):
+        self.current_user_id = None
+        for field in (self.p_item, self.p_amount, self.p_date, self.p_loc,
+                      self.u_fore, self.u_sur, self.u_age, self.u_email, self.u_password, self.u_search):
+            field.clear()
+        self.p_qty.setValue(1)
+        self.u_role.setCurrentIndex(0)
+        self.tabs.setCurrentIndex(0)
+        self.refresh_workspace()
+
+    def _current_user(self):
+        if self.current_user_id is None:
+            return None
+        with closing(db.get_connection(self.db_path)) as conn:
+            return db.get_user(conn, self.current_user_id)
+
+    def _is_admin(self):
+        user = self._current_user()
+        return bool(user and user["is_admin"])
+
     def refresh_workspace(self):
-        """Reload dropdown, tables, and active user profile card."""
-        self._refresh_user_combo()
+        if self.current_user_id is not None and self._current_user() is None:
+            self.on_logout()
+            return
         self.refresh_users_table()
         self.refresh_purchases_and_monthly()
         self.refresh_profile_card()
 
-    def _refresh_user_combo(self):
-        prev_id = self.current_user_id
-        self.user_combo.blockSignals(True)
-        self.user_combo.clear()
-
-        with closing(db.get_connection(self.db_path)) as conn:
-            all_users = db.fetch_all_users(conn)
-
-        selected_idx = -1
-        for idx, u in enumerate(all_users):
-            label = f"#{u['id']} — {u['foreName']} {u['surName']} ({u['email']})"
-            self.user_combo.addItem(label, userData=u["id"])
-            if u["id"] == prev_id:
-                selected_idx = idx
-
-        if all_users:
-            self.user_combo.setCurrentIndex(selected_idx if selected_idx >= 0 else 0)
-            self.current_user_id = self.user_combo.currentData()
-        else:
-            self.current_user_id = None
-
-        self.user_combo.blockSignals(False)
-
-    def _on_user_changed(self):
-        self.current_user_id = self.user_combo.currentData()
-        self.refresh_purchases_and_monthly()
-        self.refresh_profile_card()
-
     def refresh_purchases_and_monthly(self):
-        self.purchases_table.setRowCount(0)
-        self.monthly_table.setRowCount(0)
+        purchases, totals = [], []
+        if self.current_user_id is not None:
+            with closing(db.get_connection(self.db_path)) as conn:
+                purchases = db.fetch_purchases(conn, self.current_user_id)
+                totals = db.monthly_totals(conn, self.current_user_id)
 
-        if self.current_user_id is None:
-            self.kpi_total_val.setText("€0.00")
-            self.kpi_count_val.setText("0")
-            self.kpi_avg_val.setText("€0.00")
-            return
-
-        with closing(db.get_connection(self.db_path)) as conn:
-            purchases = db.fetch_purchases(conn, self.current_user_id)
-            totals = db.monthly_totals(conn, self.current_user_id)
+        self.purchases_table.setVisible(bool(purchases))
+        self.purchases_empty.setVisible(not purchases)
+        self.monthly_table.setVisible(bool(totals))
+        self.monthly_empty.setVisible(not totals)
 
         total_cents = sum(int(p["amount_cents"]) for p in purchases)
         count = len(purchases)
@@ -386,7 +489,7 @@ class WorkspacePage(QWidget):
 
         self.purchases_table.setRowCount(count)
         for row_idx, p in enumerate(purchases):
-            self.purchases_table.setRowHeight(row_idx, 34)
+            self.purchases_table.setRowHeight(row_idx, 39)
             self.purchases_table.setItem(row_idx, 0, self._make_table_item(str(p["id"]), align_right=True))
             self.purchases_table.setItem(row_idx, 1, self._make_table_item(str(p["purchased_on"])))
             self.purchases_table.setItem(row_idx, 2, self._make_table_item(str(p["item"]), bold=True))
@@ -400,12 +503,14 @@ class WorkspacePage(QWidget):
                 row_idx, 5, self._make_table_item(format_euros(p["amount_cents"]), align_right=True, bold=True)
             )
 
-        max_cents = max((int(m["total_cents"] or 0) for m in totals), default=1) or 1
+        max_cents = max((int(m["total_cents"] or 0) for m in totals), default=0)
+        self.month_count.setText(str(len(totals)))
+        self.peak_month.setText(format_euros(max_cents))
         self.monthly_table.setRowCount(len(totals))
         for row_idx, m in enumerate(totals):
-            self.monthly_table.setRowHeight(row_idx, 36)
+            self.monthly_table.setRowHeight(row_idx, 42)
             m_cents = int(m["total_cents"] or 0)
-            pct = round((m_cents / max_cents) * 100)
+            pct = round((m_cents / max(max_cents, 1)) * 100)
 
             self.monthly_table.setItem(row_idx, 0, self._make_table_item(str(m["month"]), bold=True))
             self.monthly_table.setItem(
@@ -415,45 +520,70 @@ class WorkspacePage(QWidget):
             bar = QProgressBar()
             bar.setRange(0, 100)
             bar.setValue(pct)
-            bar.setFormat(f"{pct}%")
-            self.monthly_table.setCellWidget(row_idx, 2, bar)
+            bar.setTextVisible(False)
+            bar.setFixedHeight(10)
+            bar_cell = QWidget()
+            bar_layout = QHBoxLayout(bar_cell)
+            bar_layout.setContentsMargins(10, 0, 12, 0)
+            bar_layout.addWidget(bar, 1)
+            percentage = QLabel(f"{pct}%")
+            percentage.setMinimumWidth(38)
+            percentage.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            bar_layout.addWidget(percentage)
+            self.monthly_table.setCellWidget(row_idx, 2, bar_cell)
 
     def refresh_users_table(self):
-        query_text = self.u_search.text().strip()
+        is_admin = self._is_admin()
+        self.user_registration.setVisible(is_admin)
+        self.user_search.setVisible(is_admin)
+        self.user_actions.setVisible(is_admin)
+        self.users_table.setColumnHidden(5, not is_admin)
+        if self.current_user_id is None:
+            self.users_table.setRowCount(0)
+            self.users_empty.hide()
+            return
+
+        query_text = self.u_search.text().strip() if is_admin else ""
         with closing(db.get_connection(self.db_path)) as conn:
             if not query_text:
-                users = db.fetch_all_users(conn)
+                users = db.fetch_all_users(conn, include_admins=is_admin)
             elif "@" in query_text:
                 users = db.fetch_user(conn, email=query_text)
             else:
                 users = db.fetch_user(conn, surName=query_text)
 
+        self.users_table.setVisible(bool(users))
+        self.users_empty.setVisible(not users)
         self.users_table.setRowCount(len(users))
         for row_idx, u in enumerate(users):
-            self.users_table.setRowHeight(row_idx, 34)
+            self.users_table.setRowHeight(row_idx, 39)
             self.users_table.setItem(row_idx, 0, self._make_table_item(str(u["id"]), align_right=True))
             self.users_table.setItem(row_idx, 1, self._make_table_item(str(u["foreName"]), bold=True))
             self.users_table.setItem(row_idx, 2, self._make_table_item(str(u["surName"]), bold=True))
             self.users_table.setItem(row_idx, 3, self._make_table_item(str(u["age"]), align_right=True))
             self.users_table.setItem(row_idx, 4, self._make_table_item(str(u["email"])))
+            role = "Admin" if u["is_admin"] else "Ordinary user"
+            self.users_table.setItem(row_idx, 5, self._make_table_item(role))
 
     def refresh_profile_card(self):
-        if self.current_user_id is None:
-            self.profile_info.setText("No active user selected. Go to Registration / Switch Account.")
+        user = self._current_user()
+        if user is None:
+            self.active_user_label.clear()
+            self.profile_name.clear()
+            self.profile_initials.clear()
+            self.profile_role.clear()
+            for field in self.profile_fields.values():
+                field.clear()
             return
 
-        with closing(db.get_connection(self.db_path)) as conn:
-            active_user = db.get_user(conn, self.current_user_id)
-
-        if active_user:
-            self.profile_info.setText(
-                f"User ID: #{active_user['id']}\n"
-                f"Full Name: {active_user['foreName']} {active_user['surName']}\n"
-                f"Age: {active_user['age']}\n"
-                f"Email: {active_user['email']}"
-            )
-        else:
-            self.profile_info.setText("No active user selected.")
+        first, last = user["foreName"], user["surName"]
+        name = f"{first} {last}"
+        self.active_user_label.setText(name)
+        self.profile_name.setText(name)
+        self.profile_initials.setText(f"{first[:1]}{last[:1]}".upper())
+        self.profile_role.setText("Admin" if user["is_admin"] else "Ordinary user")
+        for key, field in self.profile_fields.items():
+            field.setText(str(user[key]))
 
     def _ensure_user_selected(self) -> bool:
         if self.current_user_id is None:
@@ -503,7 +633,7 @@ class WorkspacePage(QWidget):
             self.p_date.clear()
             self.p_loc.clear()
             self.p_qty.setValue(1)
-            self.on_data_changed()
+            self.refresh_workspace()
         except (db.ValidationError, ValueError) as exc:
             QMessageBox.warning(self, "Input Error", str(exc))
 
@@ -525,7 +655,7 @@ class WorkspacePage(QWidget):
             try:
                 with closing(db.get_connection(self.db_path)) as conn:
                     db.update_purchase(conn, self.current_user_id, pid, **dlg.get_changes())
-                self.on_data_changed()
+                self.refresh_workspace()
             except (db.ValidationError, ValueError) as exc:
                 QMessageBox.warning(self, "Update Error", str(exc))
 
@@ -545,28 +675,35 @@ class WorkspacePage(QWidget):
         if confirm == QMessageBox.Yes:
             with closing(db.get_connection(self.db_path)) as conn:
                 db.delete_purchase(conn, self.current_user_id, pid)
-            self.on_data_changed()
+            self.refresh_workspace()
 
     def _handle_register_user(self):
+        if not self._is_admin():
+            return
         try:
             with closing(db.get_connection(self.db_path)) as conn:
-                new_id = db.register_user(
+                db.register_user(
                     conn,
                     self.u_fore.text(),
                     self.u_sur.text(),
                     self.u_age.text(),
                     self.u_email.text(),
+                    self.u_password.text(),
+                    is_admin=self.u_role.currentData(),
                 )
             self.u_fore.clear()
             self.u_sur.clear()
             self.u_age.clear()
             self.u_email.clear()
-            self.current_user_id = new_id
-            self.on_data_changed()
+            self.u_password.clear()
+            self.u_role.setCurrentIndex(0)
+            self.refresh_workspace()
         except (db.ValidationError, db.DuplicateError, ValueError) as exc:
             QMessageBox.warning(self, "Registration Error", str(exc))
 
     def _edit_user_by_id(self, uid: int):
+        if uid != self.current_user_id and not self._is_admin():
+            return
         with closing(db.get_connection(self.db_path)) as conn:
             user = db.get_user(conn, uid)
         if not user:
@@ -577,11 +714,13 @@ class WorkspacePage(QWidget):
             try:
                 with closing(db.get_connection(self.db_path)) as conn:
                     db.update_user(conn, uid, **dlg.get_changes())
-                self.on_data_changed()
+                self.refresh_workspace()
             except (db.ValidationError, db.DuplicateError, ValueError) as exc:
                 QMessageBox.warning(self, "Update Error", str(exc))
 
     def _handle_edit_user(self):
+        if not self._is_admin():
+            return
         uid = self._selected_user_id()
         if uid is not None:
             self._edit_user_by_id(uid)
@@ -592,6 +731,8 @@ class WorkspacePage(QWidget):
         self._edit_user_by_id(self.current_user_id)
 
     def _handle_delete_user(self):
+        if not self._is_admin():
+            return
         uid = self._selected_user_id()
         if uid is None:
             return
@@ -603,8 +744,10 @@ class WorkspacePage(QWidget):
             QMessageBox.Yes | QMessageBox.No,
         )
         if confirm == QMessageBox.Yes:
-            with closing(db.get_connection(self.db_path)) as conn:
-                db.delete_user(conn, uid)
-            if self.current_user_id == uid:
-                self.current_user_id = None
-            self.on_data_changed()
+            try:
+                with closing(db.get_connection(self.db_path)) as conn:
+                    db.delete_user(conn, uid)
+            except db.ValidationError as exc:
+                QMessageBox.warning(self, "Delete Error", str(exc))
+                return
+            self.refresh_workspace()

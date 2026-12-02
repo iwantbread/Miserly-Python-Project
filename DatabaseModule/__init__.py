@@ -13,6 +13,7 @@ from .purchases import (
 )
 from .schema import create_tables
 from .users import (
+    authenticate_user,
     delete_user,
     fetch_all_users,
     fetch_user,
@@ -32,6 +33,7 @@ from .validation import (
 __all__ = [
     "get_connection", "create_tables",
     "ValidationError", "DuplicateError",
+    "authenticate_user",
     "register_user", "get_user", "fetch_user", "fetch_all_users", "update_user", "delete_user",
     "add_purchase", "fetch_purchases", "update_purchase", "delete_purchase", "monthly_totals",
     "validate_name", "validate_age", "validate_email", "validate_item",

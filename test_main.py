@@ -1,4 +1,5 @@
 from contextlib import closing
+from getpass import getpass
 
 import DatabaseModule as db
 print(db)
@@ -50,7 +51,8 @@ def register():
     surName = input("Second name: ")
     age = input("Age: ")
     email = input("Email: ")
-    status, body = handle(db.register_user, foreName, surName, age, email)
+    password = getpass("Password: ")
+    status, body = handle(db.register_user, foreName, surName, age, email, password)
     if status == 200:
         print("Account created. You can now log in.")
     else:
@@ -58,15 +60,16 @@ def register():
 
 
 def log_in():
-    """Stand-in for the real login, which another programmer is handling.
-    It just finds the user by email. Replace this with proper authentication."""
     print("\n--- Log in ---")
-    email = input("Email: ")
-    status, matches = handle(db.fetch_user, email=email)
-    if status != 200 or not matches:
-        print("No account found with that email.")
+    login = input("Email or Admin: ")
+    password = getpass("Password: ")
+    status, user = handle(db.authenticate_user, login, password)
+    if status != 200:
+        print(f"Could not log in: {user}")
         return None
-    return matches[0]
+    if user is None:
+        print("Incorrect login or password.")
+    return user
 
 
 # ---------- After logging in ----------
