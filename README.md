@@ -13,3 +13,8 @@
 --Adam--
 26/11 - Addition of SQL tools.
 ---------
+
+
+--Vlad--
+02/12 - Added auth page, landing page, workspace page and reformatted the gui structure.
+---------
