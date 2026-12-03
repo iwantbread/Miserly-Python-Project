@@ -1,4 +1,9 @@
+<<<<<<< HEAD
+__pycache__/
+*.pyc
+=======
 .venv/
 __pycache__/
 build/
 dist/
+>>>>>>> origin/main
