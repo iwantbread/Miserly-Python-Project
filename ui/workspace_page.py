@@ -87,16 +87,19 @@ class WorkspacePage(QWidget):
         self.tab_monthly = QWidget()
         self.tab_users = QWidget()
         self.tab_profile = QWidget()
+        self.tab_analytics = QWidget()
 
         self.tabs.addTab(self.tab_expenses, "Expenses")
         self.tabs.addTab(self.tab_monthly, "Monthly" if self.compact else "Monthly Totals")
         self.tabs.addTab(self.tab_users, "Users")
         self.tabs.addTab(self.tab_profile, "Profile" if self.compact else "My Profile")
+        self.tabs.addTab(self.tab_analytics, "Reports & Analytics")
 
         self._build_expenses_tab()
         self._build_monthly_tab()
         self._build_users_tab()
         self._build_profile_tab()
+        self._build_analytics_tab()
 
         if self.compact:
             for table in (self.purchases_table, self.monthly_table, self.users_table):
@@ -751,3 +754,8 @@ class WorkspacePage(QWidget):
                 QMessageBox.warning(self, "Delete Error", str(exc))
                 return
             self.refresh_workspace()
+
+
+    def _build_analytics_tab(self):
+        layout = QVBoxLayout(self.tab_analytics)
+  
