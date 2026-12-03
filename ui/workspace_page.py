@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
 )
 
 import DatabaseModule as db
+import reports_analytics
 from DatabaseModule import validation as db_val
 
 from .dialogs import EditPurchaseDialog, EditUserDialog
@@ -469,6 +470,7 @@ class WorkspacePage(QWidget):
         self.refresh_users_table()
         self.refresh_purchases_and_monthly()
         self.refresh_profile_card()
+        self.refresh_analytics_tab()
 
     def refresh_purchases_and_monthly(self):
         purchases, totals = [], []
@@ -758,4 +760,55 @@ class WorkspacePage(QWidget):
 
     def _build_analytics_tab(self):
         layout = QVBoxLayout(self.tab_analytics)
+
+        title = QLabel("Reports & Analytics")
+        title.setStyleSheet("font-size: 22px; font-weight: bold;")
+        layout.addWidget(title)
+
+        self.weekly_spending_label = QLabel("Weekly Spending: €0.00")
+        self.weekly_purchases_label = QLabel("Number of Purchases: 0")
+        self.weekly_average_label = QLabel("Daily Average: €0.00")
+        self.this_week_label = QLabel("This Week: €0.00")
+        self.last_week_label = QLabel("Last Week: €0.00")
+        
+
+        layout.addWidget(self.weekly_spending_label)
+        layout.addWidget(self.weekly_purchases_label)
+        layout.addWidget(self.weekly_average_label)
+        layout.addWidget(self.this_week_label)
+        layout.addWidget(self.last_week_label)
+        
+        layout.addStretch()
+
+    def refresh_analytics_tab(self):
+        if self.current_user_id is None:
+            return
+
+        with closing(db.get_connection(self.db_path)) as conn:
+            summary = reports_analytics.weekly_spending_summary(
+                conn, self.current_user_id
+            )
+            comparison = reports_analytics.compare_weekly_spending(
+                conn, self.current_user_id
+                )
+
+        self.weekly_spending_label.setText(
+            f"Weekly Spending: €{summary['total_spent']:.2f}"
+        )
+
+        self.weekly_purchases_label.setText(
+            f"Number of Purchases: {summary['number_of_purchases']}"
+        )
+
+        self.weekly_average_label.setText(
+            f"Daily Average: €{summary['average_daily']:.2f}"
+        )
+
+        self.this_week_label.setText(
+            f"This Week: €{comparison['this_week']:.2f}"
+        )
+
+        self.last_week_label.setText(
+            f"Last Week: €{comparison['last_week']:.2f}"
+        )
   
