@@ -10,7 +10,7 @@ with closing(db.get_connection(":memory:")) as conn:
     db.create_tables(conn)
 
     user_id = db.register_user(
-        conn, "Test", "User", 25, "test@example.com", "password123"
+        conn, "Test", "User", 25, "test@example.com", "Example01"
     )
 
     purchase = st.add_purchase(
@@ -37,7 +37,7 @@ with closing(db.get_connection(":memory:")) as conn:
 
     print("Weekly spending:", st.current_week_total(conn, user_id))
 
-        # Test editing the quantity
+    # Test editing the quantity
     st.edit_purchase(
         conn, user_id, purchase.purchase_id, quantity=5
     )

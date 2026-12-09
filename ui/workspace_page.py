@@ -1,4 +1,4 @@
-"""Multi-tab workspace screen (Expenses, Monthly Totals, Users, My Profile)."""
+"""Workspace for purchases, reports, and account details."""
 
 from contextlib import closing
 from datetime import date
@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 import DatabaseModule as db
+import reports_analytics
 from DatabaseModule import validation as db_val
 
 import spending_tracker as st
@@ -35,7 +36,7 @@ from .styles import format_euros
 
 
 class WorkspacePage(QWidget):
-    """Main operational workspace with 4 functional tabs."""
+    """Main workspace for the signed-in user."""
 
     def __init__(self, db_path: str, on_logout, parent=None, *, compact=False):
         super().__init__(parent)
@@ -88,16 +89,19 @@ class WorkspacePage(QWidget):
             self.tabs.tabBar().setStyleSheet("QTabBar::tab { padding: 9px 10px; }")
         self.tab_expenses = QWidget()
         self.tab_monthly = QWidget()
+        self.tab_reports = QWidget()
         self.tab_users = QWidget()
         self.tab_profile = QWidget()
 
         self.tabs.addTab(self.tab_expenses, "Expenses")
         self.tabs.addTab(self.tab_monthly, "Monthly" if self.compact else "Monthly Totals")
+        self.tabs.addTab(self.tab_reports, "Reports")
         self.tabs.addTab(self.tab_users, "Users")
         self.tabs.addTab(self.tab_profile, "Profile" if self.compact else "My Profile")
 
         self._build_expenses_tab()
         self._build_monthly_tab()
+        self._build_reports_tab()
         self._build_users_tab()
         self._build_profile_tab()
 
@@ -139,7 +143,7 @@ class WorkspacePage(QWidget):
         self.p_item = QLineEdit()
         self.p_item.setPlaceholderText("e.g. Groceries, Coffee")
         self.p_amount = QLineEdit()
-        self.p_amount.setPlaceholderText("Amount in €, e.g. 12.50")
+        self.p_amount.setPlaceholderText("e.g. 12.50")
         self.p_qty = QSpinBox()
         self.p_qty.setRange(1, 1_000_000)
         self.p_qty.setValue(1)
@@ -154,7 +158,7 @@ class WorkspacePage(QWidget):
 
         form_title = QLabel("New purchase")
         form_title.setObjectName("cardHeading")
-        fields = (("Item", self.p_item), ("Amount (€)", self.p_amount),
+        fields = (("Item", self.p_item), ("Unit price (€)", self.p_amount),
                   ("Qty", self.p_qty), ("Date", self.p_date), ("Location", self.p_loc))
         if self.compact:
             form_grid.addWidget(form_title, 0, 0, 1, 2)
@@ -170,12 +174,19 @@ class WorkspacePage(QWidget):
                 form_grid.addWidget(field, row + 1, column * 2 + 1)
             form_grid.addWidget(btn_add, 2, 4, 1, 2)
 
+        self.purchase_total = QLabel()
+        self.purchase_total.setObjectName("mutedText")
+        form_grid.addWidget(self.purchase_total, 7 if self.compact else 3, 0, 1, 2)
+        self.p_amount.textChanged.connect(self._update_purchase_total)
+        self.p_qty.valueChanged.connect(self._update_purchase_total)
+        self._update_purchase_total()
+
         layout.addWidget(form_card)
 
         # Purchases table
         self.purchases_table = QTableWidget(0, 6)
         self.purchases_table.setHorizontalHeaderLabels(
-            ["ID", "Date", "Item", "Location", "Qty", "Amount"]
+            ["ID", "Date", "Item", "Location", "Qty", "Total"]
         )
         self.purchases_table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         if self.compact:
@@ -233,6 +244,38 @@ class WorkspacePage(QWidget):
         self.monthly_empty = self._empty_state("Monthly totals will appear after you add a purchase.")
         layout.addWidget(self.monthly_table, 1)
         layout.addWidget(self.monthly_empty, 1)
+
+    def _build_reports_tab(self):
+        layout = QVBoxLayout(self.tab_reports)
+        margin = 10 if self.compact else 16
+        layout.setContentsMargins(margin, 16, margin, 16)
+        layout.setSpacing(12)
+
+        title = QLabel("Weekly spending")
+        title.setObjectName("pageHeading")
+        layout.addWidget(title)
+        self.report_period = QLabel()
+        self.report_period.setObjectName("mutedText")
+        layout.addWidget(self.report_period)
+
+        cards = QGridLayout()
+        cards.setSpacing(12)
+        self.report_values = {}
+        columns = 2 if self.compact else 3
+        for index, label in enumerate(("This Week", "Last Week", "Weekly Change",
+                                       "Purchases This Week", "Daily Average")):
+            value, card = self._make_kpi_card(label, accent=index == 0)
+            self.report_values[label] = value
+            row, column = divmod(index, columns)
+            cards.addWidget(card, row, column)
+            cards.setColumnStretch(column, 1)
+        layout.addLayout(cards)
+
+        note = QLabel("Weeks run Monday to Sunday. The daily average divides this week's total by seven.")
+        note.setObjectName("mutedText")
+        note.setWordWrap(True)
+        layout.addWidget(note)
+        layout.addStretch()
 
     def _build_users_tab(self):
         layout = QVBoxLayout(self.tab_users)
@@ -472,10 +515,16 @@ class WorkspacePage(QWidget):
 
     def refresh_purchases_and_monthly(self):
         purchases, totals = [], []
+        today = date.today()
+        summary = {"total_spent": 0, "number_of_purchases": 0, "average_daily": 0}
+        comparison = {"last_week": 0, "difference": 0}
         if self.current_user_id is not None:
             with closing(db.get_connection(self.db_path)) as conn:
                 purchases = st.get_purchases(conn, self.current_user_id)
                 totals = db.monthly_totals(conn, self.current_user_id)
+                summary = reports_analytics.weekly_spending_summary(conn, self.current_user_id, today=today)
+                comparison = reports_analytics.compare_weekly_spending(conn, self.current_user_id, today=today)
+        self._refresh_reports(today, summary, comparison)
 
         self.purchases_table.setVisible(bool(purchases))
         self.purchases_empty.setVisible(not purchases)
@@ -510,7 +559,7 @@ class WorkspacePage(QWidget):
             )
             self.purchases_table.setItem(
                 row_idx, 5, self._make_table_item(
-                    format_euros(int(p.price * 100)),
+                    format_euros(int(p.calculate_total() * 100)),
                     align_right=True,
                     bold=True
                 )
@@ -548,6 +597,17 @@ class WorkspacePage(QWidget):
             percentage.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             bar_layout.addWidget(percentage)
             self.monthly_table.setCellWidget(row_idx, 2, bar_cell)
+
+    def _refresh_reports(self, today, summary, comparison):
+        start, end = reports_analytics.week_bounds(today)
+        self.report_period.setText(f"{start:%d %b} – {end:%d %b %Y}")
+        change = comparison["difference"]
+        sign = "+" if change > 0 else "−" if change < 0 else ""
+        self.report_values["This Week"].setText(f"€{summary['total_spent']:,.2f}")
+        self.report_values["Last Week"].setText(f"€{comparison['last_week']:,.2f}")
+        self.report_values["Weekly Change"].setText(f"{sign}€{abs(change):,.2f}")
+        self.report_values["Purchases This Week"].setText(str(summary["number_of_purchases"]))
+        self.report_values["Daily Average"].setText(f"€{summary['average_daily']:,.2f}")
 
     def refresh_users_table(self):
         is_admin = self._is_admin()
@@ -625,6 +685,14 @@ class WorkspacePage(QWidget):
             QMessageBox.information(self, "Select User", "Select a user row first.")
             return None
         return int(self.users_table.item(row, 0).text())
+
+    def _update_purchase_total(self):
+        try:
+            unit_cents = db.parse_amount_to_cents(self.p_amount.text())
+        except db.ValidationError:
+            self.purchase_total.setText("Purchase total: —")
+            return
+        self.purchase_total.setText(f"Purchase total: {format_euros(unit_cents * self.p_qty.value())}")
 
     def _handle_add_purchase(self):
         if not self._ensure_user_selected():
