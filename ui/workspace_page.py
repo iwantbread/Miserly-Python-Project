@@ -29,6 +29,8 @@ import DatabaseModule as db
 import reports_analytics
 from DatabaseModule import validation as db_val
 
+import spending_tracker as st
+
 from .dialogs import EditPurchaseDialog, EditUserDialog
 from .styles import format_euros
 
@@ -518,7 +520,7 @@ class WorkspacePage(QWidget):
         comparison = {"last_week": 0, "difference": 0}
         if self.current_user_id is not None:
             with closing(db.get_connection(self.db_path)) as conn:
-                purchases = db.fetch_purchases(conn, self.current_user_id)
+                purchases = st.get_purchases(conn, self.current_user_id)
                 totals = db.monthly_totals(conn, self.current_user_id)
                 summary = reports_analytics.weekly_spending_summary(conn, self.current_user_id, today=today)
                 comparison = reports_analytics.compare_weekly_spending(conn, self.current_user_id, today=today)
@@ -529,7 +531,7 @@ class WorkspacePage(QWidget):
         self.monthly_table.setVisible(bool(totals))
         self.monthly_empty.setVisible(not totals)
 
-        total_cents = sum(p["amount_cents"] * p["quantity"] for p in purchases)
+        total_cents = int(st.basket_total(purchases) * 100)
         count = len(purchases)
         avg_cents = round(total_cents / count) if count else 0
 
@@ -540,18 +542,27 @@ class WorkspacePage(QWidget):
         self.purchases_table.setRowCount(count)
         for row_idx, p in enumerate(purchases):
             self.purchases_table.setRowHeight(row_idx, 39)
-            self.purchases_table.setItem(row_idx, 0, self._make_table_item(str(p["id"]), align_right=True))
-            self.purchases_table.setItem(row_idx, 1, self._make_table_item(str(p["purchased_on"])))
-            self.purchases_table.setItem(row_idx, 2, self._make_table_item(str(p["item"]), bold=True))
             self.purchases_table.setItem(
-                row_idx, 3, self._make_table_item(str(p.get("purchase_location") or "—"))
+                row_idx, 0, self._make_table_item(str(p.purchase_id), align_right=True)
             )
             self.purchases_table.setItem(
-                row_idx, 4, self._make_table_item(str(p.get("quantity") or 1), align_right=True)
+                row_idx, 1, self._make_table_item(p.date.isoformat())
             )
             self.purchases_table.setItem(
-                row_idx, 5,
-                self._make_table_item(format_euros(p["amount_cents"] * p["quantity"]), align_right=True, bold=True),
+                row_idx, 2, self._make_table_item(str(p.item), bold=True)
+            )
+            self.purchases_table.setItem(
+                row_idx, 3, self._make_table_item(str(p.store or "—"))
+            )
+            self.purchases_table.setItem(
+                row_idx, 4, self._make_table_item(str(p.quantity), align_right=True)
+            )
+            self.purchases_table.setItem(
+                row_idx, 5, self._make_table_item(
+                    format_euros(int(p.calculate_total() * 100)),
+                    align_right=True,
+                    bold=True
+                )
             )
 
         max_cents = max((int(m["total_cents"] or 0) for m in totals), default=0)
@@ -563,9 +574,13 @@ class WorkspacePage(QWidget):
             m_cents = int(m["total_cents"] or 0)
             pct = round((m_cents / max(max_cents, 1)) * 100)
 
-            self.monthly_table.setItem(row_idx, 0, self._make_table_item(str(m["month"]), bold=True))
             self.monthly_table.setItem(
-                row_idx, 1, self._make_table_item(format_euros(m_cents), align_right=True, bold=True)
+                row_idx, 0, self._make_table_item(str(m["month"]), bold=True)
+            )
+            self.monthly_table.setItem(
+                row_idx, 1, self._make_table_item(
+                    format_euros(m_cents), align_right=True, bold=True
+                )
             )
 
             bar = QProgressBar()
@@ -689,14 +704,16 @@ class WorkspacePage(QWidget):
             date_raw = self.p_date.text().strip() or None
 
             with closing(db.get_connection(self.db_path)) as conn:
-                db.add_purchase(
+                st.add_purchase(
                     conn,
                     user_id=self.current_user_id,
                     item=self.p_item.text(),
-                    amount=self.p_amount.text(),
+                    store=loc or "Unspecified",
+                    price=self.p_amount.text(),
                     quantity=qty,
-                    purchased_on=date_raw,
-                    purchase_location=loc,
+                    purchase_date=date.fromisoformat(
+                        db_val.validate_date(date_raw)
+                    ),
                 )
             self.p_item.clear()
             self.p_amount.clear()
@@ -724,7 +741,7 @@ class WorkspacePage(QWidget):
         if dlg.exec() == QDialog.Accepted:
             try:
                 with closing(db.get_connection(self.db_path)) as conn:
-                    db.update_purchase(conn, self.current_user_id, pid, **dlg.get_changes())
+                    st.edit_purchase(conn, self.current_user_id, pid, **dlg.get_changes())
                 self.refresh_workspace()
             except (db.ValidationError, ValueError) as exc:
                 QMessageBox.warning(self, "Update Error", str(exc))
@@ -744,7 +761,7 @@ class WorkspacePage(QWidget):
         )
         if confirm == QMessageBox.Yes:
             with closing(db.get_connection(self.db_path)) as conn:
-                db.delete_purchase(conn, self.current_user_id, pid)
+                st.delete_purchase(conn, self.current_user_id, pid)
             self.refresh_workspace()
 
     def _handle_register_user(self):
