@@ -1,5 +1,5 @@
 """Entry point for the Miserly PySide6 application."""
-
+# put me in terminal to run!: .\.venv\Scripts\python.exe .\main_gui.py
 from contextlib import closing
 from pathlib import Path
 import sys
