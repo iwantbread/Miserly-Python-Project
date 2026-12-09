@@ -27,6 +27,8 @@ from PySide6.QtWidgets import (
 import DatabaseModule as db
 from DatabaseModule import validation as db_val
 
+import spending_tracker as st
+
 from .dialogs import EditPurchaseDialog, EditUserDialog
 from .styles import format_euros
 

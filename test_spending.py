@@ -10,7 +10,7 @@ with closing(db.get_connection(":memory:")) as conn:
     db.create_tables(conn)
 
     user_id = db.register_user(
-        conn, "Test", "User", 25, "test@example.com"
+        conn, "Test", "User", 25, "test@example.com", "password123"
     )
 
     purchase = st.add_purchase(
