@@ -37,10 +37,10 @@ def load_purchases(user_id):
 
 
 def print_purchases(purchases):
-    print(f"\n{'ID':<5}{'Date':<12}{'Item':<25}{'Amount':>10}")
+    print(f"\n{'ID':<5}{'Date':<12}{'Item':<25}{'Total':>10}")
     for p in purchases:
-        print(f"{p['id']:<5}{p['purchased_on']:<12}{p['item'][:24]:<25}{euros(p['amount_cents']):>10}")
-    total = sum(p["amount_cents"] for p in purchases)
+        print(f"{p['id']:<5}{p['purchased_on']:<12}{p['item'][:24]:<25}{euros(p['amount_cents'] * p['quantity']):>10}")
+    total = sum(p["amount_cents"] * p["quantity"] for p in purchases)
     print(f"{'Total':<42}{euros(total):>10}")
 
 
@@ -111,7 +111,7 @@ def edit_spending(user_id):
     item = input("New item: ").strip()
     if item:
         changes["item"] = item
-    amount = input("New amount: ").strip()
+    amount = input("New unit price: ").strip()
     if amount:
         changes["amount"] = amount
     purchased_on = input("New date (YYYY-MM-DD): ").strip()

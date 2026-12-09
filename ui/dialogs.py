@@ -38,7 +38,7 @@ class EditPurchaseDialog(QDialog):
         self.date_input = QLineEdit(str(purchase["purchased_on"]))
 
         form.addRow("Item:", self.item_input)
-        form.addRow("Amount (€):", self.amount_input)
+        form.addRow("Unit price (€):", self.amount_input)
         form.addRow("Quantity:", self.quantity_input)
         form.addRow("Date (YYYY-MM-DD):", self.date_input)
         layout.addLayout(form)

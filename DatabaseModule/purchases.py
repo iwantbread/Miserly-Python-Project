@@ -18,12 +18,12 @@ SCHEMA = [
 
 
 def add_purchase(connection, user_id: int, item, amount, quantity=1, purchased_on=None, purchase_location=None) -> int:
-    """`amount` is what the user typed in euros, e.g. '12.50'. Stored as cents."""
+    """Store the unit price in euros as cents and record the quantity separately."""
     values = (
         user_id,
         validate_item(item),
         parse_amount_to_cents(amount),
-        quantity,
+        validate_quantity(quantity),
         validate_date(purchased_on),
         validate_purchase_location(purchase_location) if purchase_location is not None else None,
     )
@@ -79,7 +79,7 @@ def delete_purchase(connection, user_id: int, purchase_id: int) -> bool:
 
 def monthly_totals(connection, user_id: int) -> list[dict]:
     rows = connection.execute(
-        "SELECT strftime('%Y-%m', purchased_on) AS month, SUM(amount_cents) AS total_cents "
+        "SELECT strftime('%Y-%m', purchased_on) AS month, SUM(amount_cents * quantity) AS total_cents "
         "FROM purchases WHERE user_id = ? GROUP BY month ORDER BY month",
         (user_id,),
     ).fetchall()

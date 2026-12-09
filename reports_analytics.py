@@ -1,18 +1,20 @@
 from datetime import date, timedelta
 
-def weekly_spending_summary(connection, user_id):
+def week_bounds(today):
+    start = today - timedelta(days=today.weekday())
+    return start, start + timedelta(days=6)
+
+
+def weekly_spending_summary(connection, user_id, *, today=None):
     """
     Calculate the user's spending summary for the current week.
     """
 
-    today = date.today()
-
-    start_of_week = today - timedelta(days=today.weekday())
-    end_of_week = start_of_week + timedelta(days=6)
+    start_of_week, end_of_week = week_bounds(today or date.today())
 
     query = """
         SELECT
-            SUM(amount_cents) AS total_spent,
+            SUM(amount_cents * quantity) AS total_spent,
             COUNT(*) AS number_of_purchases
         FROM purchases
         WHERE user_id = ?
@@ -41,16 +43,12 @@ def weekly_spending_summary(connection, user_id):
     }
 
 
-def compare_weekly_spending(connection, user_id):
+def compare_weekly_spending(connection, user_id, *, today=None):
     """
     Compare spending this week with last week.
     """
 
-    today = date.today()
-
-    # Start and end of this week (Monday to Sunday)
-    start_this_week = today - timedelta(days=today.weekday())
-    end_this_week = start_this_week + timedelta(days=6)
+    start_this_week, end_this_week = week_bounds(today or date.today())
 
     # Start and end of last week
     start_last_week = start_this_week - timedelta(days=7)
@@ -60,16 +58,16 @@ def compare_weekly_spending(connection, user_id):
         SELECT
             SUM(CASE
                 WHEN purchased_on >= ? AND purchased_on <= ?
-                THEN amount_cents ELSE 0
+                THEN amount_cents * quantity ELSE 0
             END) AS this_week,
 
             SUM(CASE
                 WHEN purchased_on >= ? AND purchased_on <= ?
-                THEN amount_cents ELSE 0
+                THEN amount_cents * quantity ELSE 0
             END) AS last_week
 
         FROM purchases
-        WHERE user_id = ?
+        WHERE user_id = ? AND purchased_on BETWEEN ? AND ?
     """
 
     result = connection.execute(
@@ -79,7 +77,9 @@ def compare_weekly_spending(connection, user_id):
             end_this_week.isoformat(),
             start_last_week.isoformat(),
             end_last_week.isoformat(),
-            user_id
+            user_id,
+            start_last_week.isoformat(),
+            end_this_week.isoformat(),
         )
     ).fetchone()
 
